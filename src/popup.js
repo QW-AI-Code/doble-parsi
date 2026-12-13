@@ -8,6 +8,10 @@ import { OVERLAY_THEMES, SCALE_RANGE } from "./themes.js";
 import { applyDom, digits, dirOf, getLang, message, setLang, t, UI_LANGS } from "./i18n.js";
 import { MODEL_FALLBACKS } from "./translate-client.js";
 import { MODEL_CACHE_KEY, isFresh, keyTag, readModelCache } from "./model-cache.js";
+import {
+  BUILT_IN_LIVE_MODELS, LIVE_MODELS_KEY, acknowledgeLiveCatalog, liveMode, mergeLiveModels,
+  normalizeModelId, readLiveCatalog, refreshLiveCatalog, resolveLiveModel
+} from "./live-models.js";
 
 const el = (id) => document.getElementById(id);
 
@@ -34,6 +38,15 @@ const ui = {
   bilingualSubtitle: el("bilingualSubtitle"),
   useOriginalFilename: el("useOriginalFilename"),
   translateModel: el("translateModel"),
+  liveModel: el("liveModel"),
+  liveModelKind: el("liveModelKind"),
+  liveModelStatus: el("liveModelStatus"),
+  liveModelRefresh: el("liveModelRefresh"),
+  customModelRow: el("customModelRow"),
+  customModelAdd: el("customModelAdd"),
+  customModelRemove: el("customModelRemove"),
+  autoModelUpdate: el("autoModelUpdate"),
+
   textModel: el("textModel"),
   modelProbe: el("modelProbe"),
   modelStatus: el("modelStatus"),
@@ -216,13 +229,177 @@ function fillModels() {
   ui.textModel.value = rows.some((row) => row.value === previous) ? previous : "";
 }
 
+/* ── مدل دوبلهٔ زنده (۱.۴.۰) ───────────────────────────────────────── */
+
+const CUSTOM_OPTION = "__custom__";
+/** آخرین فهرست مدل‌های Live که گوگل برای همین کلید اعلام کرده */
+let liveCatalog = { tag: "", at: 0, discovered: [], known: [], fresh: [], lastKind: "" };
+let liveCatalogKeyMatches = false;
+let liveChecking = false;
+
+/** مدل انتخاب‌شده در فهرست؛ گزینهٔ «مدل دلخواه…» انتخاب فعلی را عوض نمی‌کند */
+function selectedLiveModel() {
+  const value = ui.liveModel?.value ?? "";
+  if (!value || value === CUSTOM_OPTION) return resolveLiveModel(settings.translateModel);
+  return resolveLiveModel(value);
+}
+
+function liveDiscovered() {
+  return liveCatalogKeyMatches ? liveCatalog.discovered : [];
+}
+
+function liveFresh() {
+  return liveCatalogKeyMatches ? liveCatalog.fresh : [];
+}
+
+function fillLiveModels() {
+  const selected = resolveLiveModel(settings.translateModel);
+  const fresh = new Set(liveFresh());
+  const ids = mergeLiveModels({
+    discovered: liveDiscovered(),
+    custom: settings.customLiveModels ?? [],
+    selected
+  });
+  const options = ids.map((id) => {
+    const option = document.createElement("option");
+    option.value = id;
+    const kind = t(liveMode(id) === "translate" ? "model.kind.translate" : "model.kind.interpret");
+    option.textContent = fresh.has(id) ? `${id} · ${kind} · ${t("opt.newModel")}` : `${id} · ${kind}`;
+    return option;
+  });
+  const custom = document.createElement("option");
+  custom.value = CUSTOM_OPTION;
+  custom.textContent = t("opt.customModel");
+  ui.liveModel.replaceChildren(...options, custom);
+  ui.liveModel.value = selected;
+  syncLiveModelHints();
+}
+
+function syncLiveModelHints() {
+  const selected = selectedLiveModel();
+  ui.liveModelKind.textContent = t(liveMode(selected) === "translate" ? "model.kind.translate.desc" : "model.kind.interpret.desc");
+  const isCustom = (settings.customLiveModels ?? []).includes(selected) && !BUILT_IN_LIVE_MODELS.includes(selected);
+  ui.customModelRemove.hidden = !isCustom;
+  ui.liveModelRefresh.disabled = liveChecking || !ui.apiKey.value.trim();
+  setNote(ui.liveModelStatus, ...liveStatus());
+}
+
+/** متن وضعیت زیر فهرست مدل‌ها */
+function liveStatus() {
+  if (!ui.apiKey.value.trim()) return [t("model.needKey"), ""];
+  if (liveChecking) return [t("model.checking"), ""];
+  const fresh = liveFresh();
+  if (fresh.length) return [t("model.newFound", { models: fresh.join(getLang() === "fa" ? "، " : ", ") }), "is-ok"];
+  if (liveCatalogKeyMatches && liveCatalog.lastKind && liveCatalog.lastKind !== "ok") return [t("model.failed"), "is-warn"];
+  if (liveDiscovered().length) return [t("model.checked", { n: digits(liveDiscovered().length) }), "is-ok"];
+  return [t("model.builtin"), ""];
+}
+
+async function loadLiveCatalog(entry) {
+  const catalog = entry ?? (await readLiveCatalog());
+  const tag = await keyTag(ui.apiKey.value).catch(() => "");
+  liveCatalog = catalog ?? liveCatalog;
+  liveCatalogKeyMatches = Boolean(tag && liveCatalog.tag === tag);
+  fillLiveModels();
+}
+
+/** فهرست را از گوگل تازه می‌کند (با `force` حتی اگر هنوز تازه باشد) */
+async function refreshLiveModels({ force = false } = {}) {
+  const key = ui.apiKey.value.trim();
+  if (!key || liveChecking) {
+    syncLiveModelHints();
+    return;
+  }
+  if (!force && ui.autoModelUpdate.checked === false) return;
+  liveChecking = true;
+  syncLiveModelHints();
+  try {
+    const catalog = await refreshLiveCatalog(key, { force });
+    await loadLiveCatalog(catalog);
+  } catch {
+    // فهرست داخلی سر جایش می‌ماند
+  } finally {
+    liveChecking = false;
+    syncLiveModelHints();
+  }
+}
+
+let liveRefreshTimer = null;
+function scheduleLiveRefresh() {
+  clearTimeout(liveRefreshTimer);
+  liveRefreshTimer = setTimeout(() => {
+    loadLiveCatalog().then(() => refreshLiveModels()).catch(() => {});
+  }, 1200);
+}
+
+ui.liveModel.addEventListener("change", () => {
+  if (ui.liveModel.value === CUSTOM_OPTION) {
+    ui.customModelRow.hidden = false;
+    ui.translateModel.focus();
+    syncLiveModelHints();
+    return;
+  }
+  ui.customModelRow.hidden = true;
+  settings = { ...settings, translateModel: resolveLiveModel(ui.liveModel.value) };
+  syncLiveModelHints();
+  if (liveFresh().length) acknowledgeLiveCatalog().then((entry) => loadLiveCatalog(entry)).catch(() => {});
+});
+
+function addCustomModel() {
+  const id = normalizeModelId(ui.translateModel.value);
+  if (!id) {
+    setNote(ui.liveModelStatus, t("model.customInvalid"), "is-warn");
+    ui.translateModel.focus();
+    return;
+  }
+  const custom = [...new Set([...(settings.customLiveModels ?? []), id])].slice(-20);
+  settings = { ...settings, customLiveModels: custom, translateModel: id };
+  ui.translateModel.value = "";
+  ui.customModelRow.hidden = true;
+  fillLiveModels();
+  setNote(ui.liveModelStatus, t("model.customAdded", { model: id }), "is-ok");
+  persist();
+}
+
+ui.customModelAdd.addEventListener("click", addCustomModel);
+ui.translateModel.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    addCustomModel();
+  }
+});
+
+ui.customModelRemove.addEventListener("click", () => {
+  const selected = selectedLiveModel();
+  settings = {
+    ...settings,
+    customLiveModels: (settings.customLiveModels ?? []).filter((id) => id !== selected),
+    translateModel: DEFAULT_SETTINGS.translateModel
+  };
+  fillLiveModels();
+  persist();
+});
+
+ui.liveModelRefresh.addEventListener("click", () => refreshLiveModels({ force: true }));
+
+ui.autoModelUpdate.addEventListener("change", () => {
+  if (ui.autoModelUpdate.checked) refreshLiveModels();
+});
+
+// فهرست در جای دیگری (پنجرهٔ دیگر پاپ‌آپ) تازه شد ⇒ همین‌جا هم به‌روز شود
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes[LIVE_MODELS_KEY]) loadLiveCatalog(changes[LIVE_MODELS_KEY].newValue ?? null);
+});
+
 function readForm() {
   return {
     ...settings,
     openSections: [...(settings.openSections ?? [])],
     apiKey: ui.apiKey.value.trim(),
     uiLang: getLang(),
-    translateModel: ui.translateModel.value.trim() || DEFAULT_SETTINGS.translateModel,
+    translateModel: selectedLiveModel(),
+    customLiveModels: [...(settings.customLiveModels ?? [])],
+    autoModelUpdate: ui.autoModelUpdate.checked,
     textModel: ui.textModel.value.trim(),
     targetLang: ui.targetLang.value,
     tonePrompt: ui.tonePrompt.value.replace(/\s+/g, " ").trim().slice(0, 400),
@@ -257,7 +434,9 @@ function readForm() {
 
 function writeForm() {
   ui.apiKey.value = settings.apiKey;
-  ui.translateModel.value = settings.translateModel;
+  ui.translateModel.value = "";
+  ui.autoModelUpdate.checked = settings.autoModelUpdate !== false;
+  fillLiveModels();
   ui.targetLang.value = settings.targetLang;
   ui.tonePrompt.value = settings.tonePrompt ?? "";
   ui.livePlayback.checked = settings.livePlayback;
@@ -296,6 +475,7 @@ function writeForm() {
 
 function syncVolumeLabels() {
   const percent = (value) => `${digits(Math.round(Number(value) * 100))}٪`;
+
   ui.originalVolumeOut.textContent = percent(ui.originalVolume.value);
   ui.dubVolumeOut.textContent = percent(ui.dubVolume.value);
   const muted = Number(ui.originalVolume.value) === 0;
@@ -394,6 +574,7 @@ function applyLanguage(lang, { rerender = true } = {}) {
   ui.targetLang.value = settings.targetLang;
   buildThemeChips(active);
   fillModels();
+  if (ui.liveModel.options.length) fillLiveModels();
 
   ui.year.textContent = digits(new Date().getFullYear());
   ui.toggleKey.textContent = keyVisible ? t("btn.hide") : t("btn.show");
@@ -870,6 +1051,10 @@ chrome.runtime.onMessage.addListener((msg) => {
   applyFolds();
   loadCachedModels();
   ui.apiKey.addEventListener("change", () => loadCachedModels());
+  // ۱.۴.۰: مدل‌های Live تازهٔ گوگل خودکار به فهرست اضافه می‌شوند
+  await loadLiveCatalog();
+  refreshLiveModels();
+  ui.apiKey.addEventListener("input", scheduleLiveRefresh);
   const response = await chrome.runtime.sendMessage({ type: "dp-get-state" }).catch(() => null);
   render(response?.state ?? { phase: "idle", stagePhase: "idle" });
   refreshUsage();

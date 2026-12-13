@@ -99,6 +99,32 @@
           <span class="hint" id="modelStatus" data-i18n="hint.modelProbe">هر بررسی چند توکن مصرف می‌کند؛ مدل‌های کم‌مصرف اول امتحان می‌شوند.</span>
         </div>
 
+        <!-- ۱.۴.۰: مدل دوبلهٔ زنده — فهرست خودکار مدل‌های Live گوگل + مدل دلخواه -->
+        <div class="field" id="liveModelField">
+          <label class="label" for="liveModel" data-i18n="field.liveModel">مدل دوبلهٔ زنده (Live)</label>
+          <select id="liveModel"></select>
+          <span class="hint" id="liveModelKind"></span>
+          <span class="key-row" id="customModelRow" hidden>
+            <input id="translateModel" type="text" spellcheck="false" dir="ltr" autocomplete="off"
+                   maxlength="120" data-i18n-ph="ph.customModel" placeholder="gemini-4-live" />
+            <button class="ghost" id="customModelAdd" type="button" data-i18n="btn.customModelAdd">افزودن</button>
+          </span>
+          <button class="ghost wide" id="customModelRemove" type="button" data-i18n="btn.customModelRemove" hidden>حذف این مدل دلخواه از فهرست</button>
+          <button class="ghost wide" id="liveModelRefresh" type="button" data-i18n="btn.liveModelRefresh">به‌روزرسانی فهرست مدل‌های Live</button>
+          <span class="hint" id="liveModelStatus"></span>
+        </div>
+
+        <label class="switch-row">
+          <span class="row-text">
+            <strong data-i18n="sw.autoModel">افزودن خودکار مدل‌های Live جدید</strong>
+            <em data-i18n="sw.autoModel.desc">هر چند ساعت فهرست مدل‌های Live گوگل بررسی و هر مدل تازه خودش اضافه می‌شود؛ توکن مصرف نمی‌کند</em>
+          </span>
+          <span class="toggle">
+            <span class="pill" aria-hidden="true"></span>
+            <input type="checkbox" id="autoModelUpdate" class="switch" />
+          </span>
+        </label>
+
         <label class="field">
           <span class="label" data-i18n="field.targetLang">زبان ترجمه</span>
           <select id="targetLang"></select>
@@ -423,11 +449,6 @@
           </label>
           <p class="hint" data-i18n="hint.folders">خروجی‌ها مرتب ذخیره می‌شوند: پوشهٔ دانلود ← «Doble Parsi» ← پوشه‌ای هم‌نام ویدئو ← فایل صوتی و زیرنویس.</p>
 
-          <label class="field">
-            <span class="label" data-i18n="field.translateModel">مدل ترجمه</span>
-            <input id="translateModel" type="text" spellcheck="false" dir="ltr" />
-            <span class="hint" data-i18n="hint.model">اگر مدل پیش‌فرض جواب نداد، مدل Live دیگری را امتحان کن.</span>
-          </label>
         </div>
       </details>
 

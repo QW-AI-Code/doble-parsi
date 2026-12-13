@@ -584,8 +584,8 @@ textarea::placeholder { color: var(--dim); }
 .history li:empty { display: none; }
 
 /* پیام تست کلید و فهرست مدل */
-#apiStatus.is-ok, #modelStatus.is-ok { color: var(--ok); }
-#apiStatus.is-warn, #modelStatus.is-warn { color: var(--danger); }
+#apiStatus.is-ok, #modelStatus.is-ok, #liveModelStatus.is-ok { color: var(--ok); }
+#apiStatus.is-warn, #modelStatus.is-warn, #liveModelStatus.is-warn { color: var(--danger); }
 
 a.ghost { text-decoration: none; display: inline-flex; align-items: center; }
 
@@ -672,3 +672,8 @@ details.card[open] > summary { color: var(--text); }
 .vol-row input[type="range"] { flex: 1; }
 .vol-mute { padding: 4px 10px; font-size: 12px; }
 .vol-mute.is-on { background: rgba(239, 68, 68, 0.22); }
+
+/* ۱.۴.۰: انتخاب مدل دوبلهٔ زنده */
+#liveModelField .key-row { margin-top: 6px; }
+#liveModelField #translateModel { direction: ltr; text-align: left; }
+#liveModelKind { margin-top: 2px; }

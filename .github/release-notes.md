@@ -1,4 +1,4 @@
-## Doble Parsi v1.3.0
+## Doble Parsi v1.4.0
 
 **Dub the audio of any browser tab live with AI, then keep the MP3 and the SRT/VTT subtitles named exactly after the video.**
 
@@ -6,70 +6,39 @@
 
 | File | What it is |
 | --- | --- |
-| `doble-parsi-1.3.0-chrome.zip` | Main extension package. Unzip it, then load it in Chrome/Edge via **Load unpacked**. |
-| `doble-parsi-1.3.0.crx` | Signed package (optional). |
+| `doble-parsi-1.4.0-chrome.zip` | Main extension package. Unzip it, then load it in Chrome/Edge via **Load unpacked**. |
+| `doble-parsi-1.4.0.crx` | Signed package (optional). |
 
 ### Install in one minute
 
-1. Download and unzip `doble-parsi-1.3.0-chrome.zip`.
+1. Download and unzip `doble-parsi-1.4.0-chrome.zip`.
 2. Open `chrome://extensions` (or `edge://extensions`).
 3. Turn on **Developer mode**.
-4. Click **Load unpacked** and pick the unzipped folder. Updating from 1.2.0? Press the reload icon on the extension card instead.
+4. Click **Load unpacked** and pick the unzipped folder. Updating from 1.3.0? Press the reload icon on the extension card instead; your settings, key and model are kept.
 5. Open the popup, paste your Gemini API key, choose a language, press **Start dubbing** or **Show subtitles on the video**.
 
 Requires Chrome or Edge 116+.
 
-### What's new in v1.3.0
+### What's new in v1.4.0
 
-| # | Reported problem | What changed |
+- **Gemini 4 Live (`gemini-4-live`) is in the model list.** It is a real-time dialogue model rather than a translation model, so the extension turns it into a simultaneous interpreter with a system instruction: it only speaks the translation of the tab's speech, never answers, greets or comments. Barge-in is switched off (`NO_INTERRUPTION`) so a video's continuous speech cannot cut the dub off, and context window compression is on for long videos. Live translate models (`*-live-translate-*`) keep using `translationConfig` and the speaker's own voice; `gemini-3.5-live-translate-preview` stays the default.
+- **Pick any Live model, or type your own.** A new **Live dubbing model** list sits in *API key and language* (it replaces the old free-text field under *Advanced*). It shows the built-in models, every Live model Google announces for your key and the IDs you added, each labelled *live translate* or *interpreter*. *Enter a custom model…* adds any model ID (validated, at most 120 characters of `a-z 0-9 . _ -`), and a custom model can be removed again.
+- **New Live models are added automatically.** Whenever the popup opens or the key changes, the extension reads Google's model list (`models.list`) and keeps the models that support `bidiGenerateContent`; a model that was not there before is added on its own and marked **new**, newest generation first. The list is cached for 6 hours per key, *Refresh the Live model list* checks by hand, and *Add new Live models automatically* turns it off. Listing models costs no tokens, the key travels only in the `x-goog-api-key` header, and only a 16-hex SHA-256 fingerprint of it is stored.
+
+### Bugs fixed in v1.4.0
+
+| # | Problem | What changed |
 | --- | --- | --- |
-| 1 | The model list should be in *API key and language* | The *Subtitle translation model* list, the *Find the models that work on my key* button and its status now sit right under the API key and *Test the key and connection*. |
-| 2 | *Show subtitles* usually showed nothing until *Find the models…* was pressed | The same model probe now runs **automatically** before the first translation, picks the thriftiest working model, remembers it for 12 hours per key, retries once with a fresh probe if a remembered model fails, and skips models whose free-tier quota is zero. |
-| 3 | Subtitles could not be exported after closing the popup; the save button vanished | The subtitle state and cues survive the service worker going to sleep (`chrome.storage.session`). A **Save these subtitles** button was also added to the YouTube quick panel. |
-| 4 | Saved subtitles were scrambled in PotPlayer and other players | Every right-to-left line in a saved SRT/VTT is wrapped in `RLM + RLE … PDF + RLM`, Latin words get `LRE … PDF`, punctuation stays at the correct end, and both formats start with a UTF-8 BOM. |
+| 1 | A quota error (429 / `RESOURCE_EXHAUSTED`) closed the socket and the client reconnected every 2 seconds, hammering an API that had already said no | Quota errors now wait 30 s, 1, 2 and 4 minutes (honouring the server's `retryDelay`) and stop completely after 4 hits in a row; ordinary drops use exponential backoff (1.5 s → 30 s) |
+| 2 | `goAway` reused the shared reconnect timer, so a socket that dropped right after it waited until the goAway deadline | `goAway` has its own timer; a drop right after it reconnects at once with the session resumption handle |
+| 3 | A setup the server refused (unknown model, invalid field) was retried forever | It is reported once with a clear message (`err.setup`) and not retried |
+| 4 | On **Stop**, the socket was closed immediately, so the model's last sentence was neither played nor written to the MP3 / subtitles | The last partial chunk is sent, the end of the input is signalled with `audioStreamEnd`, and the extension waits for the last sentence (1.8 s minimum, 8 s maximum) before closing |
+| 5 | Opening subtitles overlapped: every cue spoken during the first *Delay offset* ms was clamped to 0 | Clamped cues are laid out one after another with their full length; no two cues ever overlap (checked by a randomised test) |
+| 6 | The token counter's Pacific-day key depended on ICU locale data (`en-CA` fell back to `MM/DD/YYYY` with a small ICU) | The key is built from `formatToParts`, so it is always `YYYY-MM-DD` |
+| 7 | The Persian message for `err.stageInject` said the opposite of what was meant | Corrected |
+| 8 | With the YouTube quick panel (the Doble Parsi button in the player) open, the dub subtitle was drawn **over** the panel and hid its buttons and sliders | The panel is now on the top-most layer, and while it is open the subtitle layer cuts the panel's rectangle (plus 6 px) out of itself, so the subtitle goes **under** the panel and every control stays visible and clickable. The subtitle comes back in full as soon as the panel closes |
 
-Also fixed while reviewing the project:
-
-- The model label read "Text translation model" because the key was defined twice in the dictionary.
-- A blank line inside a cue could end an SRT block early.
-- *Start / Stop dubbing* in the popup stayed disabled if the worker did not answer.
-- The Persian part of these release notes had an unclosed RTL block and an outdated model hint.
-- 16 new unit tests; `npm run verify` (lint, 126 tests, build) passes.
-
-### Earlier highlights
-
-- **v1.2.0 — the original audio can be silenced completely.** A dedicated *Original video audio* volume (0–100 %, true silence at 0, plus a Mute button) now controls playback. A separate *Dub voice* volume (0–150 %) lifts a quiet dub.
-- **v1.2.0 — main buttons moved to the top.** *Start dubbing* and *Show subtitles* sit right under the status bar, with a Volume card below them. No scrolling.
-- **v1.2.0 — quick-panel button on the YouTube player.** A new button next to YouTube's gear opens a mini panel: Start/Stop dubbing, Show/Hide subtitles, original and dub volume. It needs one content script limited to `https://www.youtube.com/*`; no other permission was added.
-
-- **Subtitles on the video itself** — the translation sits on the picture, in a Shadow DOM, so the site's CSS cannot reach it. It follows resizing, scrolling and fullscreen with observers, not a timer.
-- **One line, draggable** — only the translation is shown; grab the handle and move it, it snaps to nine anchor points and remembers the spot.
-- **Six themes** — Aurora, Neon, Cinema, Ribbon, Slate and Paper. Pick one from the visual chips and the video updates instantly, mid-session.
-- **Right-to-left done properly** — a Persian line reads right-to-left, and Latin runs inside it are wrapped in Unicode isolates so the sentence does not scramble.
-- **Progressive sentence highlight** — the spoken part colours in as it plays, drawn with the CSS Custom Highlight API, so the text stays selectable.
-- **Automatic contrast** — a tiny probe of the frame behind the line flips the plate light or dark, and disables itself on a cross-origin video.
-- **The site's own captions come first** — a timed caption track is translated instead of the audio: exact timing, no tab capture, no dubbing cost. Discovery goes through the player's caption list, the page's network trace, and the browser's own WebVTT parser.
-- **Nothing to configure** — the model detects the source language. One dropdown picks the target language (Persian by default), and an optional box says in what tone to translate.
-- **Subtitle-only sessions** — one button gives you an exactly timed translated subtitle without any dubbing, exportable as SRT or VTT.
-- **Translation memory** — translated lines are kept in IndexedDB per line and per video. Re-watching sends zero requests; the popup shows the size and clears it.
-- **A failed translation says so** — the caption path uses a JSON schema so numbering never drifts, and a model that cannot be reached is reported instead of silently showing the untranslated original.
-
-- **A key test and a model finder** — one button checks the API key and the connection and says exactly what came back: works, key rejected, out of quota (with the retry delay the service asked for), or model missing. A second button probes the models one by one and lists only the ones that actually answered on *your* key, the thriftiest first, because not every model is reachable on the free tier.
-- **Token usage and quota, counted locally** — a card shows today's input, output, audio-in, audio-out and text tokens, the billed turns, the sessions and the peak context. Enter the daily budget from AI Studio and you get a progress bar, the percentage and what is left. The counter resets at midnight Pacific, the same rule the Gemini API uses for its per-day limits, and the remaining time is shown. Google exposes no endpoint for the remaining quota, so these are the extension's own numbers, read from the `usageMetadata` block that both the live socket and the subtitle requests return — approximate, with a link to Google's authoritative dashboard.
-- **Fewer, larger requests instead of more parallel ones** — a rate limit is not beaten by more concurrency, it is beaten by asking less often. Batches went from 40 to 80 lines, so the same subtitle costs half the requests. On a 429 the client drops to a single request in flight, waits exactly as long as the service asked in `retryDelay`, and stops after the second refusal rather than grinding on. What was already translated is kept and the popup says how many lines are still missing.
-
-- **One switch for the original wording** — flip it and the video shows the source line instead of the translation, in its own reading direction, on the very next frame. Both versions travel with the cue, so nothing is fetched or translated again.
-- **Your own colours** — pick the plate colour, its opacity and the colour the spoken part lights up in. Every theme accepts them, including the two that normally carry no plate at all, and switching the option off hands the colours back to the theme.
-- **Themes you can actually read** — the six samples are stacked one per row with a full sample sentence instead of three cramped columns, and they preview in the colours that will really appear on the video.
-- **Collapsible sections** — every block in the popup folds. They all start closed so the window stays short, and whichever ones you open are remembered for next time.
-
-- **A new video clears the old subtitle by itself** — the stage fingerprints what is playing and drops the previous cues the moment anything real about it changes, so a stale subtitle can no longer sit on top of the next clip. Switching on a site that never reloads the page is caught too. A notification counter jumping in the tab title is not mistaken for a new video. With "carry on with the next video" left on, the new clip is fetched and translated on its own, and because re-watching comes from translation memory, going back costs nothing.
-
-- **Two paths, side by side** — the dub button and the subtitle button sit together under the main action, the second one in its own colour. Run either alone or both at once: dubbing gives you the voice, the subtitle path gives you exactly timed text, and neither needs the other.
-- **Captions are found even when the player is late with them** — a player that has just started does not have its caption list ready, and a single look used to be reported as "this video has no captions" while it plainly had some. The list is now waited for inside the page, the player is nudged into loading its own caption module, and the whole discovery is repeated a handful of times over a few seconds. None of that costs an API request, the popup says which attempt it is on, and a player that is ready is never made to wait.
-- **No captions at all? It translates live** — when a video really ships no caption track, the audio path takes over by itself: the tab's sound is captured, translated as it plays and written on the picture, with the dub voice switched off. You get live subtitles without a dub, and the switch can be turned off if you would rather keep the quota.
-
-- **The player's own captions are switched on for you** — YouTube only builds its caption list once CC is on, which is why a video with subtitles could keep insisting it had none. Pressing the subtitle button now turns the player's CC on, takes the caption file and turns CC straight back off before translating, so its own subtitles flash by for a moment instead of sitting there the whole time. Captions you had already enabled are left alone.
+- Settings version 11 (`customLiveModels`, `autoModelUpdate`). 26 new unit tests in `test/release-1.4.0.test.mjs` and `test/quick-panel-layer.test.mjs`; `npm run verify` passes: lint, 152 tests, build.
 
 ### Security audit
 
@@ -85,6 +54,7 @@ Also fixed while reviewing the project:
 | Third-party runtime dependencies | None. The build, lint and test tooling is plain Node.js. |
 | Data retention | Nothing leaves your machine except the audio sent for translation. The session snapshot and the on-video subtitle cues live in `storage.session` and clear on browser restart. |
 | Model cache | Models that answered on your key are kept in `storage.local` under a 16-hex SHA-256 fingerprint of the key, never the key itself; the list expires after 12 hours. |
+| Live model list (1.4.0) | `GET /v1beta/models` on the same declared host, key in the `x-goog-api-key` header, no tokens used; cached for 6 hours under the key fingerprint. Custom model IDs are validated (`a-z 0-9 . _ -`, 120 characters) before they reach the WebSocket. |
 | Artifact integrity | Built by the release workflow and published with a SHA-256 checksum file. |
 
 Full details: [README](https://github.com/QW-AI-Code/doble-parsi/blob/main/README.md) · [CHANGELOG](https://github.com/QW-AI-Code/doble-parsi/blob/main/CHANGELOG.md) · [SECURITY](https://github.com/QW-AI-Code/doble-parsi/blob/main/SECURITY.md)
@@ -93,7 +63,7 @@ Full details: [README](https://github.com/QW-AI-Code/doble-parsi/blob/main/READM
 
 <div dir="rtl">
 
-## دوبله پارسی نسخهٔ <span dir="ltr">v1.3.0</span>
+## دوبله پارسی نسخهٔ <span dir="ltr">v1.4.0</span>
 
 **صدای هر تب مرورگر را زنده و با هوش مصنوعی دوبله کن، بعد فایل <span dir="ltr">MP3</span> و زیرنویس <span dir="ltr">SRT/VTT</span> را دقیقاً هم‌نام همان ویدئو تحویل بگیر.**
 
@@ -101,69 +71,39 @@ Full details: [README](https://github.com/QW-AI-Code/doble-parsi/blob/main/READM
 
 | فایل | چیست |
 | --- | --- |
-| <span dir="ltr">`doble-parsi-1.3.0-chrome.zip`</span> | فایل اصلی اکستنشن. آن را دانلود و از حالت فشرده خارج کن، سپس در کروم با <span dir="ltr">**Load unpacked**</span> بارگذاری کن. |
-| <span dir="ltr">`doble-parsi-1.3.0.crx`</span> | بستهٔ امضاشده (اختیاری). |
+| <span dir="ltr">`doble-parsi-1.4.0-chrome.zip`</span> | فایل اصلی اکستنشن. آن را دانلود و از حالت فشرده خارج کن، سپس در کروم با <span dir="ltr">**Load unpacked**</span> بارگذاری کن. |
+| <span dir="ltr">`doble-parsi-1.4.0.crx`</span> | بستهٔ امضاشده (اختیاری). |
 
 ### نصب در یک دقیقه
 
-۱. فایل <span dir="ltr">`doble-parsi-1.3.0-chrome.zip`</span> را دانلود و از حالت فشرده خارج کن.
+۱. فایل <span dir="ltr">`doble-parsi-1.4.0-chrome.zip`</span> را دانلود و از حالت فشرده خارج کن.
 ۲. در مرورگر <span dir="ltr">`chrome://extensions`</span> (یا <span dir="ltr">`edge://extensions`</span>) را باز کن.
 ۳. گزینهٔ <span dir="ltr">**Developer mode**</span> را روشن کن.
-۴. روی <span dir="ltr">**Load unpacked**</span> بزن و پوشهٔ خارج‌شده را انتخاب کن. اگر از نسخهٔ <span dir="ltr">1.2.0</span> به‌روزرسانی می‌کنی، کافی است دکمهٔ بارگذاری دوباره روی کارت افزونه را بزنی.
+۴. روی <span dir="ltr">**Load unpacked**</span> بزن و پوشهٔ خارج‌شده را انتخاب کن. اگر از نسخهٔ <span dir="ltr">1.3.0</span> به‌روزرسانی می‌کنی، کافی است دکمهٔ بارگذاری دوباره روی کارت افزونه را بزنی؛ تنظیمات، کلید و مدل سر جایشان می‌مانند.
 ۵. پاپ‌آپ را باز کن، کلید <span dir="ltr">API</span> جِمینای را بچسبان، زبان را انتخاب کن و **شروع دوبله** یا **نمایش زیرنویس روی ویدئو** را بزن.
 
 به کروم یا اِج نسخهٔ ۱۱۶ و بالاتر نیاز دارد.
 
-### تازه‌های نسخهٔ <span dir="ltr">v1.3.0</span>
+### تازه‌های نسخهٔ <span dir="ltr">v1.4.0</span>
 
-| # | مشکل گزارش‌شده | چه تغییری کرد |
+- **مدل <span dir="ltr">Gemini 4 Live</span> (<span dir="ltr">`gemini-4-live`</span>) به فهرست اضافه شد.** این مدل یک مدل گفت‌وگوی زنده است نه مدل ترجمه؛ پس افزونه آن را با یک دستور سیستمی به «مترجم همزمان» تبدیل می‌کند: فقط ترجمهٔ گفتار تب را می‌گوید و جواب، سلام یا توضیح اضافه نمی‌دهد. قطع شدن با صدای تازه (<span dir="ltr">barge-in</span>) خاموش است (<span dir="ltr">`NO_INTERRUPTION`</span>) تا گفتار پیوستهٔ ویدئو دوبله را نبُرد، و فشرده‌سازی پنجرهٔ کانتکست برای ویدئوهای طولانی روشن است. مدل‌های ترجمهٔ زنده (<span dir="ltr">`*-live-translate-*`</span>) مثل قبل با <span dir="ltr">`translationConfig`</span> و صدای خودِ گوینده کار می‌کنند و <span dir="ltr">`gemini-3.5-live-translate-preview`</span> همچنان پیش‌فرض است.
+- **انتخاب هر مدل Live یا وارد کردن مدل دلخواه.** فهرست تازهٔ **مدل دوبلهٔ زنده (<span dir="ltr">Live</span>)** در بخش «کلید <span dir="ltr">API</span> و زبان» است (جای فیلد متنی قدیمی در «تنظیمات پیشرفته» را گرفت). مدل‌های داخلی، همهٔ مدل‌های <span dir="ltr">Live</span> که گوگل برای کلید تو اعلام می‌کند و شناسه‌هایی که خودت اضافه کرده‌ای را با برچسب «ترجمهٔ زنده» یا «مترجم همزمان» نشان می‌دهد. با «وارد کردن مدل دلخواه…» هر شناسه‌ای اضافه می‌شود (اعتبارسنجی‌شده، حداکثر ۱۲۰ نویسه از <span dir="ltr">`a-z 0-9 . _ -`</span>) و مدل دلخواه دوباره قابل حذف است.
+- **مدل‌های Live جدید خودکار و هوشمند اضافه می‌شوند.** هر بار که پاپ‌آپ باز می‌شود یا کلید عوض می‌شود، افزونه فهرست مدل‌های گوگل (<span dir="ltr">`models.list`</span>) را می‌خواند و مدل‌هایی را که <span dir="ltr">`bidiGenerateContent`</span> دارند نگه می‌دارد؛ مدلی که قبلاً نبوده خودش اضافه و با برچسب **جدید** مشخص می‌شود و مرتب‌سازی از جدیدترین نسل است. فهرست برای هر کلید ۶ ساعت نگه داشته می‌شود، دکمهٔ «به‌روزرسانی فهرست مدل‌های Live» بررسی دستی است و سوئیچ «افزودن خودکار مدل‌های Live جدید» آن را خاموش می‌کند. گرفتن فهرست توکن مصرف نمی‌کند، کلید فقط در هدر <span dir="ltr">`x-goog-api-key`</span> می‌رود و فقط اثر انگشت ۱۶ رقمی <span dir="ltr">SHA-256</span> آن ذخیره می‌شود.
+
+### باگ‌های رفع‌شده در نسخهٔ <span dir="ltr">v1.4.0</span>
+
+| # | مشکل | چه تغییری کرد |
 | --- | --- | --- |
-| ۱ | فهرست کشویی مدل باید در بخش «کلید <span dir="ltr">API</span> و زبان» باشد | فهرست «مدل ترجمهٔ زیرنویس»، دکمهٔ «یافتن مدل‌هایی که روی کلید من کار می‌کنند» و پیام وضعیتش حالا درست زیر کلید <span dir="ltr">API</span> و دکمهٔ «تست کلید و اتصال» هستند. |
-| ۲ | با «نمایش زیرنویس» در اکثر مواقع زیرنویسی دیده نمی‌شد، مگر بعد از زدن «یافتن مدل‌ها…» | همان بررسی مدل‌ها حالا پیش از اولین ترجمه **خودکار** انجام می‌شود، کم‌مصرف‌ترین مدلِ کارکننده انتخاب و برای همان کلید ۱۲ ساعت به خاطر سپرده می‌شود، اگر مدل ذخیره‌شده شکست بخورد یک بار دیگر بررسی و تکرار می‌شود، و مدل‌هایی که سهمیهٔ رایگانشان صفر است کنار گذاشته می‌شوند. |
-| ۳ | با بستن پاپ‌آپ، خروجی گرفتن از زیرنویس ممکن نبود و دکمهٔ ذخیره حذف می‌شد | وضعیت و کیوهای زیرنویس با خوابیدن سرویس‌ورکر از بین نمی‌روند (<span dir="ltr">`chrome.storage.session`</span>). دکمهٔ **ذخیرهٔ این زیرنویس** به پنل سریع یوتیوب هم اضافه شد. |
-| ۴ | زیرنویس دانلودشده در <span dir="ltr">PotPlayer</span> و پخش‌کننده‌های دیگر به‌هم‌ریخته بود | هر سطر راست‌به‌چپ در فایل <span dir="ltr">SRT/VTT</span> با <span dir="ltr">`RLM + RLE … PDF + RLM`</span> پیچیده می‌شود، کلمه‌های انگلیسی <span dir="ltr">`LRE … PDF`</span> می‌گیرند، علامت‌ها در طرف درست می‌مانند و هر دو فرمت با <span dir="ltr">BOM</span> یونیکد شروع می‌شوند. |
+| ۱ | خطای سهمیه (<span dir="ltr">429 / RESOURCE_EXHAUSTED</span>) سوکت را می‌بست و کلاینت هر ۲ ثانیه دوباره وصل می‌شد و به سرویسی که «نه» گفته بود فشار می‌آورد | حالا با خطای سهمیه ۳۰ ثانیه، ۱، ۲ و ۴ دقیقه صبر می‌شود (با رعایت <span dir="ltr">`retryDelay`</span> سرور) و بعد از ۴ بار پشت سر هم کاملاً متوقف می‌شود؛ قطع معمولی شبکه با <span dir="ltr">backoff</span> نمایی (۱٫۵ تا ۳۰ ثانیه) دوباره وصل می‌شود |
+| ۲ | <span dir="ltr">`goAway`</span> همان زمان‌سنج مشترک اتصال دوباره را پر می‌کرد و اگر سوکت درست بعد از آن قطع می‌شد، اتصال تا مهلت <span dir="ltr">goAway</span> عقب می‌افتاد | <span dir="ltr">`goAway`</span> زمان‌سنج جدا دارد و قطع ناگهانی بعد از آن، همان لحظه با شناسهٔ ادامهٔ جلسه دوباره وصل می‌شود |
+| ۳ | <span dir="ltr">setup</span>ی که سرور رد می‌کرد (مدل ناموجود، فیلد نامعتبر) بی‌نهایت تکرار می‌شد | یک بار با پیام روشن (<span dir="ltr">`err.setup`</span>) گزارش می‌شود و دیگر تکرار نمی‌شود |
+| ۴ | با زدن **پایان**، سوکت همان لحظه بسته می‌شد و جملهٔ آخر مدل نه پخش می‌شد و نه در <span dir="ltr">MP3</span> و زیرنویس می‌آمد | تکهٔ نیمه‌کارهٔ آخر فرستاده می‌شود، پایان ورودی با <span dir="ltr">`audioStreamEnd`</span> به مدل اعلام می‌شود و افزونه پیش از بستن تا گفته شدن جملهٔ آخر صبر می‌کند (حداقل ۱٫۸ و حداکثر ۸ ثانیه) |
+| ۵ | زیرنویس‌های ابتدای ویدئو روی هم می‌افتادند: همهٔ کیوهای گفته‌شده در میلی‌ثانیه‌های اول «جبران تأخیر» روی صفر بریده می‌شدند | کیوهای بریده‌شده با طول کامل خودشان پشت سر هم چیده می‌شوند؛ هیچ دو کیویی هم‌پوشانی ندارند (با تست تصادفی بررسی شده) |
+| ۶ | کلید روز پسیفیک در شمارندهٔ توکن به دادهٔ محلی <span dir="ltr">ICU</span> وابسته بود (با <span dir="ltr">ICU</span> کوچک، <span dir="ltr">`en-CA`</span> به <span dir="ltr">`MM/DD/YYYY`</span> برمی‌گشت) | کلید با <span dir="ltr">`formatToParts`</span> ساخته می‌شود و همیشه <span dir="ltr">`YYYY-MM-DD`</span> است |
+| ۷ | متن فارسی خطای <span dir="ltr">`err.stageInject`</span> عکسِ معنای درست را می‌گفت | اصلاح شد |
+| ۸ | وقتی پنل سریع یوتیوب (دکمهٔ دوبله پارسی روی پخش‌کننده) باز بود، زیرنویس دوبله **روی** پنل می‌افتاد و دکمه‌ها و لغزنده‌هایش را می‌پوشاند | پنل حالا در بالاترین لایه است و تا وقتی باز است، لایهٔ زیرنویس مستطیل پنل (به‌علاوهٔ ۶ پیکسل) را از خودش خالی می‌کند؛ پس زیرنویس **زیرِ** پنل می‌رود و همهٔ کنترل‌ها دیده و کلیک می‌شوند. با بستن پنل، زیرنویس دوباره کامل دیده می‌شود |
 
-اشکال‌های دیگری که در بازبینی پروژه رفع شد:
-
-- برچسب مدل «مدل ترجمهٔ متن» نوشته می‌شد، چون کلیدش در دیکشنری دو بار تعریف شده بود.
-- سطر خالی داخل یک کیو می‌توانست بلوک <span dir="ltr">SRT</span> را زودتر ببندد.
-- دکمهٔ «شروع/توقف دوبله» در پاپ‌آپ اگر سرویس‌ورکر جواب نمی‌داد غیرفعال می‌ماند.
-- بخش فارسی همین یادداشت ریلیز یک بلوک راست‌چینِ بسته‌نشده و راهنمای قدیمی مدل داشت.
-- ۱۶ تست واحد تازه؛ <span dir="ltr">`npm run verify`</span> (لینت، ۱۲۶ تست و بیلد) سالم می‌گذرد.
-
-### قابلیت‌های نسخه‌های قبل
-
-- **<span dir="ltr">v1.2.0</span> — صدای اصلی کامل قطع می‌شود.** ولوم مستقل «صدای اصلی ویدئو» (۰ تا ۱۰۰٪، صفر = سکوت واقعی، به‌علاوهٔ دکمهٔ قطع) روی پخش اعمال می‌شود. ولوم جدای «صدای دوبله» (۰ تا ۱۵۰٪) دوبلهٔ کم‌صدا را بلند می‌کند.
-- **<span dir="ltr">v1.2.0</span> — دکمه‌های اصلی بالای افزونه.** «شروع دوبله» و «نمایش زیرنویس» زیر نوار وضعیت نشسته‌اند و کارت ولوم زیر آن‌هاست؛ بدون اسکرول.
-- **<span dir="ltr">v1.2.0</span> — دکمهٔ میانبر روی پخش‌کنندهٔ یوتیوب.** دکمهٔ تازه‌ای کنار چرخ‌دندهٔ یوتیوب مینی‌پنلی باز می‌کند: شروع/توقف دوبله، نمایش/پنهان‌کردن زیرنویس، ولوم صدای اصلی و دوبله. به یک <span dir="ltr">content script</span> محدود به <span dir="ltr">`https://www.youtube.com/*`</span> نیاز دارد؛ دسترسی دیگری اضافه نشد.
-- **زیرنویس روی خودِ ویدئو** — ترجمه روی تصویر می‌نشیند، داخل یک <span dir="ltr">Shadow DOM</span>، پس <span dir="ltr">CSS</span> سایت به آن نمی‌رسد. تغییر اندازه، اسکرول و تمام‌صفحه را با <span dir="ltr">observer</span> دنبال می‌کند نه با تایمر.
-- **یک خط، قابل جابه‌جایی** — فقط ترجمه نشان داده می‌شود؛ دستگیره را بگیر و بکش، به ۹ لنگر می‌چسبد و جایش را یادش می‌ماند.
-- **۶ قالب** — شفق، نئون، سینما، روبان، تخته و کاغذ. از تراشه‌های تصویری یکی را بزن؛ همان لحظه و وسط جلسه عوض می‌شود.
-- **راست‌چینِ درست** — خط فارسی راست‌چین خوانده می‌شود و تکه‌های لاتین داخلش با جداسازهای یونیکد پیچیده می‌شوند تا جمله به‌هم نریزد.
-- **هایلایت پیش‌روندهٔ جمله** — بخش گفته‌شده همراه پخش رنگ می‌گیرد، با <span dir="ltr">CSS Custom Highlight API</span>، پس متن قابل انتخاب می‌ماند.
-- **تطبیق خودکار با روشنایی صحنه** — یک نمونهٔ ریز از فریمِ پشت زیرنویس، پلاک را تیره یا روشن می‌کند و روی ویدئوی <span dir="ltr">cross-origin</span> خودش خاموش می‌شود.
-- **اول زیرنویس خودِ سایت** — زیرنویس زمان‌بندی‌شده به‌جای صدا ترجمه می‌شود: زمان‌بندی دقیق، بدون گرفتن صدای تب و بدون هزینهٔ دوبله. کشف از فهرست پخش‌کننده، ردِ شبکه‌ای صفحه و پارسر <span dir="ltr">WebVTT</span> خودِ مرورگر می‌گذرد.
-- **چیزی برای تنظیم نیست** — زبان مبدأ را مدل تشخیص می‌دهد. یک فهرست کشویی زبان مقصد را انتخاب می‌کند (فارسی پیش‌فرض) و یک کادر اختیاری می‌گوید با چه لحنی ترجمه شود.
-- **جلسهٔ فقط زیرنویس** — یک دکمه، زیرنویس ترجمه‌شده با زمان‌بندی دقیق و بدون هیچ دوبله‌ای، با خروجی <span dir="ltr">SRT</span> یا <span dir="ltr">VTT</span>.
-- **حافظهٔ ترجمه** — خطوط ترجمه‌شده در <span dir="ltr">IndexedDB</span> می‌مانند، تک‌خط و کل ویدئو. بازتماشا صفر درخواست دارد؛ پاپ‌آپ اندازه را نشان می‌دهد و پاکش می‌کند.
-- **ترجمهٔ ناموفق سکوت نمی‌کند** — مسیر زیرنویس از طرح <span dir="ltr">JSON</span> استفاده می‌کند تا شماره‌گذاری به‌هم نریزد، و مدلی که در دسترس نباشد گزارش می‌شود، نه اینکه بی‌صدا متن ترجمه‌نشده نشان داده شود.
-
-- **تست کلید و یابندهٔ مدل** — یک دکمه کلید و اتصال را بررسی می‌کند و دقیقاً می‌گوید چه جوابی آمد: سالم است، کلید رد شد، سهمیه پر است (با همان زمان تلاش مجددی که سرویس خواسته) یا مدل وجود ندارد. دکمهٔ دوم مدل‌ها را یکی‌یکی امتحان می‌کند و فقط آن‌هایی را فهرست می‌کند که واقعاً روی کلید *تو* جواب دادند، کم‌مصرف‌ترین بالای فهرست — چون روی سطح رایگان همهٔ مدل‌ها در دسترس نیستند.
-- **مصرف توکن و سهمیه، شمارش محلی** — یک کارت مصرف امروز را نشان می‌دهد: توکن ورودی، خروجی، صوت ورودی، صوت خروجی، توکن متنی، نوبت‌های محاسبه‌شده، جلسه‌ها و بیشترین کانتکست. سقف روزانه را از <span dir="ltr">AI Studio</span> وارد می‌کنی و نوار پیشرفت، درصد مصرف و باقی‌مانده را می‌گیری. شمارنده نیمه‌شب پسیفیک صفر می‌شود، همان قاعده‌ای که <span dir="ltr">Gemini API</span> برای سقف روزانه دارد، و زمان باقی‌مانده نمایش داده می‌شود. گوگل هیچ سرویسی برای «باقی‌ماندهٔ سهمیه» ندارد، پس این‌ها شمارش خودِ افزونه است، از همان بلوک <span dir="ltr">`usageMetadata`</span> که هم سوکت زنده و هم درخواست‌های زیرنویس برمی‌گردانند — تقریبی، با لینک به داشبورد رسمی گوگل.
-- **درخواست کمتر و بزرگ‌تر، نه موازی‌سازی بیشتر** — سقف نرخ با موازی‌سازی بیشتر شکسته نمی‌شود، با کمتر پرسیدن شکسته می‌شود. بسته‌ها از ۴۰ خط به ۸۰ خط رسیدند، پس همان زیرنویس نصف درخواست می‌برد. روی <span dir="ltr">۴۲۹</span> کلاینت به یک درخواست همزمان می‌آید، دقیقاً به اندازهٔ <span dir="ltr">`retryDelay`</span>ِ سرویس صبر می‌کند و بعد از دومین رد شدن دست می‌کشد، به‌جای سمج بودن. هرچه ترجمه شده نگه داشته می‌شود و پاپ‌آپ می‌گوید چند خط باقی مانده.
-
-- **یک سوییچ برای متن اصلی** — بزنش و ویدئو به‌جای ترجمه همان خط زبان اصلی را نشان می‌دهد، با جهت خواندن خودش، از همان فریم بعدی. هر دو نسخه همراه کیو می‌آیند، پس چیزی دوباره گرفته یا ترجمه نمی‌شود.
-- **رنگ‌های خودت** — رنگ پلاک، شفافیتش و رنگی که بخش گفته‌شده با آن روشن می‌شود را انتخاب کن. همهٔ قالب‌ها قبولش می‌کنند، حتی آن دو قالبی که معمولاً هیچ پلاکی ندارند، و خاموش کردن این گزینه رنگ‌ها را به خودِ قالب برمی‌گرداند.
-- **قالب‌هایی که واقعاً دیده می‌شوند** — شش نمونه به‌جای سه ستون فشرده، هر کدام در یک ردیف و با یک جملهٔ نمونهٔ کامل، و پیش‌نمایششان با همان رنگ‌هایی است که واقعاً روی ویدئو می‌آید.
-- **بخش‌های جمع‌شو** — هر بلوک پاپ‌آپ باز و بسته می‌شود. همه بسته شروع می‌کنند تا پنجره کوتاه بماند، و هر کدام را که باز بگذاری بار بعد باز می‌آید.
-
-- **ویدئوی تازه، زیرنویس قبلی را خودش پاک می‌کند** — صحنه از ویدئوی درحال‌پخش اثر انگشت می‌گیرد و همین که چیز واقعی‌ای عوض شود کیوهای قبلی را دور می‌ریزد، پس زیرنویس کهنه دیگر روی کلیپ بعدی نمی‌ماند. جابه‌جایی در سایتی که صفحه را هرگز بارگذاری دوباره نمی‌کند هم گرفته می‌شود. بالا و پایین شدن شمارندهٔ اعلان در عنوان تب هم با ویدئوی تازه اشتباه گرفته نمی‌شود. اگر «ادامهٔ خودکار برای ویدئوی بعدی» روشن بماند، کلیپ تازه خودش گرفته و ترجمه می‌شود، و چون بازتماشا از حافظهٔ ترجمه می‌آید، برگشتن به عقب هیچ هزینه‌ای ندارد.
-
-- **دو مسیر، کنار هم** — دکمهٔ دوبله و دکمهٔ زیرنویس زیر هم و زیر کنش اصلی نشسته‌اند، دومی با رنگ خودش. هر کدام را تنها یا هر دو را با هم روشن کن: دوبله صدا می‌دهد، مسیر زیرنویس متنِ دقیقاً زمان‌بندی‌شده، و هیچ‌کدام به دیگری نیاز ندارد.
-- **زیرنویس پیدا می‌شود، حتی وقتی پخش‌کننده دیر آماده‌اش می‌کند** — پخش‌کننده‌ای که تازه راه افتاده فهرست زیرنویسش آماده نیست، و یک نگاهِ تنها باعث می‌شد گزارش شود «این ویدئو زیرنویس ندارد» در حالی که داشت. حالا داخل خودِ صفحه منتظر فهرست می‌مانیم، پخش‌کننده را وادار می‌کنیم ماژول زیرنویس خودش را بارگذاری کند، و کل کشف چند بار در طول چند ثانیه تکرار می‌شود. هیچ‌کدام از این‌ها یک درخواست <span dir="ltr">API</span> هم هزینه ندارد، پاپ‌آپ می‌گوید در تلاش چندم است، و پخش‌کننده‌ای که آماده باشد هرگز منتظر نمی‌ماند.
-- **هیچ زیرنویسی ندارد؟ زنده ترجمه می‌کند** — وقتی ویدئو واقعاً زیرنویس آماده ندارد، مسیر صوتی خودش تحویل می‌گیرد: صدای تب گرفته می‌شود، همان لحظه ترجمه و روی تصویر نوشته می‌شود، با صدای دوبلهٔ خاموش. یعنی زیرنویس زنده بدون دوبله، و اگر ترجیح می‌دهی سهمیه را نگه داری می‌توانی خاموشش کنی.
-
-- **زیرنویس خودِ پخش‌کننده برایت روشن می‌شود** — یوتیوب فهرست زیرنویسش را تا وقتی CC روشن نشود نمی‌سازد، و همین باعث می‌شد ویدئویی که زیرنویس دارد اصرار کند ندارد. زدن دکمهٔ زیرنویس حالا CC پخش‌کننده را روشن می‌کند، فایل زیرنویس را می‌گیرد و پیش از ترجمه بلافاصله خاموشش می‌کند، پس زیرنویس خودش فقط یک لحظه رد می‌شود نه در تمام مدت. زیرنویسی که خودت روشن گذاشته بودی دست‌نخورده می‌ماند.
+- نسخهٔ ۱۱ تنظیمات (<span dir="ltr">`customLiveModels`</span>، <span dir="ltr">`autoModelUpdate`</span>). ۲۶ تست واحد تازه در <span dir="ltr">`test/release-1.4.0.test.mjs`</span> و <span dir="ltr">`test/quick-panel-layer.test.mjs`</span>؛ <span dir="ltr">`npm run verify`</span> سالم می‌گذرد: لینت، ۱۵۲ تست و بیلد.
 
 ### خلاصهٔ ممیزی امنیتی
 
@@ -179,6 +119,7 @@ Full details: [README](https://github.com/QW-AI-Code/doble-parsi/blob/main/READM
 | وابستگی‌های شخص ثالث | ندارد. ابزار بیلد، لینت و تست همه نود خالص است. |
 | نگهداری داده | هیچ چیز از دستگاه تو بیرون نمی‌رود جز صدایی که برای ترجمه می‌رود. وضعیت جلسه و کیوهای زیرنویسِ روی ویدئو در <span dir="ltr">`storage.session`</span> هستند و با شروع مرورگر پاک می‌شوند. |
 | حافظهٔ مدل‌ها | مدل‌هایی که روی کلید تو جواب داده‌اند در <span dir="ltr">`storage.local`</span> و زیر اثر انگشت ۱۶ رقمی <span dir="ltr">SHA-256</span> از کلید نگه داشته می‌شوند، نه خود کلید؛ این فهرست بعد از ۱۲ ساعت منقضی می‌شود. |
+| فهرست مدل‌های <span dir="ltr">Live</span> (۱.۴.۰) | <span dir="ltr">`GET /v1beta/models`</span> روی همان میزبان اعلام‌شده، کلید در هدر <span dir="ltr">`x-goog-api-key`</span>، بدون مصرف توکن؛ ۶ ساعت زیر اثر انگشت کلید نگه داشته می‌شود. شناسهٔ مدل دلخواه پیش از رسیدن به <span dir="ltr">WebSocket</span> اعتبارسنجی می‌شود (<span dir="ltr">`a-z 0-9 . _ -`</span>، ۱۲۰ نویسه). |
 | اصالت فایل‌ها | با ورک‌فلوی ریلیز ساخته و همراه فایل چک‌سام <span dir="ltr">SHA-256</span> منتشر می‌شوند. |
 
 جزئیات کامل: [<span dir="ltr">README فارسی</span>](https://github.com/QW-AI-Code/doble-parsi/blob/main/README.fa.md) · [<span dir="ltr">CHANGELOG</span>](https://github.com/QW-AI-Code/doble-parsi/blob/main/CHANGELOG.md) · [<span dir="ltr">SECURITY</span>](https://github.com/QW-AI-Code/doble-parsi/blob/main/SECURITY.md)

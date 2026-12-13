@@ -22,6 +22,53 @@ function joinText(previous, next) {
   return `${previous} ${next}`;
 }
 
+const MIN_VISIBLE_MS = 200;
+const GAP_MS = 40;
+
+/**
+ * کیوها را به اندازهٔ تأخیر مدل عقب می‌برد و بدون هم‌پوشانی می‌چیند (۱.۴.۰).
+ *
+ * اشکال قبلی: کیوهایی که در `offsetMs` اول جلسه گفته شده بودند همه روی صفر
+ * می‌افتادند و حلقهٔ قدیمی فقط کیوی قبلی را تا «شروع + ۲۰۰ms» کوتاه می‌کرد که
+ * هنوز از شروع کیوی بعدی رد می‌شد؛ پس زیرنویس‌های ابتدای ویدئو روی هم می‌افتادند.
+ *  • کیوی که شروعش به صفر بریده شده، با طول کامل خودش پشت کیوی قبلی می‌نشیند؛
+ *  • هم‌پوشانی معمولی کیوی قبلی را کوتاه می‌کند و فقط اگر کمتر از ۲۰۰ms بماند،
+ *    کیوی بعدی را جلو می‌برد.
+ */
+export function arrangeCues(cues, offsetMs = 0) {
+  const offset = Number(offsetMs) || 0;
+  const shifted = (cues ?? []).map((cue, index) => {
+    const duration = Math.max(MIN_CUE_MS, cue.end - cue.start);
+    const raw = cue.start - offset;
+    const start = Math.max(0, raw);
+    return { index, clamped: raw < 0, cue: { start, end: start + duration, text: cue.text } };
+  }).sort((a, b) => a.cue.start - b.cue.start || a.index - b.index);
+
+  const out = [];
+  for (const entry of shifted) {
+    let current = entry.cue;
+    const previous = out.at(-1);
+    if (previous && current.start < previous.end + GAP_MS) {
+      if (entry.clamped) {
+        const duration = current.end - current.start;
+        const start = previous.end + GAP_MS;
+        current = { start, end: start + duration, text: current.text };
+      } else {
+        const trimmedEnd = current.start - GAP_MS;
+        if (trimmedEnd >= previous.start + MIN_VISIBLE_MS) {
+          previous.end = trimmedEnd;
+        } else {
+          previous.end = Math.min(previous.end, previous.start + MIN_VISIBLE_MS);
+          const start = previous.end + GAP_MS;
+          current = { start, end: Math.max(current.end, start + MIN_VISIBLE_MS), text: current.text };
+        }
+      }
+    }
+    out.push(current);
+  }
+  return out;
+}
+
 function stamp(ms, separator) {
   const total = Math.max(0, Math.round(ms));
   const hours = Math.floor(total / 3600000);
@@ -82,20 +129,7 @@ export class CaptionTrack {
   /** کیوهای نهایی با اعمال آفست تاخیر و جلوگیری از همپوشانی */
   finalize(offsetMs = 0) {
     this.flush(this.lastMs);
-    const shifted = this.cues
-      .map((cue) => {
-        const duration = Math.max(MIN_CUE_MS, cue.end - cue.start);
-        const start = Math.max(0, cue.start - offsetMs);
-        return { start, end: start + duration, text: cue.text };
-      })
-      .sort((a, b) => a.start - b.start);
-
-    for (let i = 0; i < shifted.length - 1; i += 1) {
-      if (shifted[i].end > shifted[i + 1].start) {
-        shifted[i].end = Math.max(shifted[i].start + 200, shifted[i + 1].start - 40);
-      }
-    }
-    return shifted;
+    return arrangeCues(this.cues, offsetMs);
   }
 
   plainText() {

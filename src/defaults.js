@@ -6,8 +6,9 @@ import { TRANSLATE_MODELS } from "./languages.js";
 import { DEFAULT_UI_LANG } from "./i18n.js";
 import { DEFAULT_THEME } from "./themes.js";
 import { DEFAULT_TEXT_MODEL } from "./translate-client.js";
+import { normalizeModelId, resolveLiveModel } from "./live-models.js";
 
-export const SETTINGS_VERSION = 10;
+export const SETTINGS_VERSION = 11;
 
 export const DEFAULT_SETTINGS = {
   version: SETTINGS_VERSION,
@@ -15,7 +16,9 @@ export const DEFAULT_SETTINGS = {
   uiLang: DEFAULT_UI_LANG,      // زبان رابط: fa | en
   targetLang: "fa",             // تنها انتخاب زبان: هم دوبله، هم زیرنویس
   tonePrompt: "",               // لحن دلخواه کاربر برای ترجمه (اختیاری)
-  translateModel: TRANSLATE_MODELS[0],
+  translateModel: TRANSLATE_MODELS[0], // مدل دوبلهٔ زنده (Live)
+  customLiveModels: [],         // شناسه‌هایی که کاربر خودش وارد کرده
+  autoModelUpdate: true,        // مدل‌های Live تازهٔ گوگل خودکار به فهرست اضافه شوند
   textModel: DEFAULT_TEXT_MODEL, // مدل متنی؛ خالی یا نامعتبر ⇒ خودکار
   livePlayback: true,           // پخش زنده صدای دوبله
   originalVolume: 1,            // ولوم ثابت صدای اصلی (۰ = قطع کامل)
@@ -117,6 +120,20 @@ export function migrate(stored) {
   }
   next.originalVolume = clampVolume(next.originalVolume, 1, 1);
   next.dubVolume = clampVolume(next.dubVolume, 1.5, 1);
+
+  // نسخهٔ ۱۱: فهرست خودکار مدل‌های Live و مدل دلخواه
+  if (!stored.version || stored.version < 11) {
+    next.autoModelUpdate = DEFAULT_SETTINGS.autoModelUpdate;
+  }
+  next.customLiveModels = [...new Set((Array.isArray(next.customLiveModels) ? next.customLiveModels : [])
+    .map(normalizeModelId).filter(Boolean))].slice(0, 20);
+  next.autoModelUpdate = next.autoModelUpdate !== false;
+  // شناسهٔ خراب هیچ‌وقت به سوکت نمی‌رسد
+  if (typeof next.translateModel === "string" && next.translateModel.trim()) {
+    next.translateModel = resolveLiveModel(next.translateModel);
+  } else {
+    next.translateModel = DEFAULT_SETTINGS.translateModel;
+  }
 
   next.version = SETTINGS_VERSION;
 

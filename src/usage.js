@@ -143,9 +143,13 @@ export function isQuotaError({ status, code, message }) {
 
 /** کلید روز به وقت پسیفیک: «2026-09-18» */
 export function pacificDayKey(atMs = Date.now()) {
-  return new Intl.DateTimeFormat("en-CA", {
+  // ۱.۴.۰: از formatToParts ساخته می‌شود تا به دادهٔ محلی ICU وابسته نباشد؛ با
+  // ICU کوچک، قالب «en-CA» به «MM/DD/YYYY» برمی‌گشت و روزها به‌هم می‌ریختند.
+  const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: PACIFIC, year: "numeric", month: "2-digit", day: "2-digit"
-  }).format(new Date(atMs));
+  }).formatToParts(new Date(atMs));
+  const get = (type) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${get("year")}-${get("month").padStart(2, "0")}-${get("day").padStart(2, "0")}`;
 }
 
 /**

@@ -31,12 +31,21 @@ import { findLanguage } from "./languages.js";
 import { SincResampler } from "./resampler.js";
 import { Int16StreamReader, floatToInt16 } from "./pcm.js";
 import { clampVolume } from "./defaults.js";
+import { resolveLiveModel } from "./live-models.js";
 
 const API_INPUT_RATE = 16000;
 const SEND_CHUNK_FRAMES = 1600;      // ≈۱۰۰ میلی‌ثانیه
 const TICK_MS = 250;
 const PREBUFFER_MS = 180;            // بافر ضدلرزش پخش دوبله
 const MAX_DRAIN_MS = 12000;          // سقف انتظار برای تخلیه‌ی دنباله‌ی دوبله
+
+/**
+ * دنبالهٔ دوبله پس از «پایان» (۱.۴.۰): مدل حدود ۱ تا ۲ ثانیه پشت گوینده است.
+ * قبلاً اتصال همان لحظه بسته می‌شد و جملهٔ آخر نه پخش می‌شد نه ضبط.
+ */
+const TAIL_MIN_MS = 1800;
+const TAIL_QUIET_MS = 1200;
+const TAIL_MAX_MS = 8000;
 
 /** هدروم باس ضبط: جمع دوبله و صدای اصلی نباید به کلیپ سخت برسد */
 const MIX_DUB_GAIN = 0.92;
@@ -68,7 +77,9 @@ const session = {
   dubActive: false,
   droppedFrames: 0,
   drainWaiters: [],
-  errorPayload: null
+  errorPayload: null,
+  tail: false,            // ورودی بسته شده ولی جملهٔ آخر مدل هنوز پذیرفته می‌شود
+  lastDubAudioAt: 0
 };
 
 class CodedError extends Error {
@@ -230,7 +241,9 @@ async function startSession(request) {
     dubActive: false,
     droppedFrames: 0,
     drainWaiters: [],
-    errorPayload: null
+    errorPayload: null,
+    tail: false,
+    lastDubAudioAt: 0
   });
 
   dubPlayer.port.onmessage = (event) => handlePlayerMessage(event.data);
@@ -262,8 +275,9 @@ async function startSession(request) {
 
   const client = new LiveDubClient({
     apiKey: settings.apiKey.trim(),
-    translateModel: settings.translateModel || "gemini-3.5-live-translate-preview",
+    translateModel: resolveLiveModel(settings.translateModel),
     targetLanguageCode: language.code,
+    targetLanguageName: language.english,
     dubTranscription: true,
     sourceTranscription: wantSourceCaptions,
     onReady: () => emit({ kind: "ready" }),
@@ -327,11 +341,12 @@ function handlePlayerMessage(message) {
 
 /** صدای تازه‌ی مدل: بایت ⇒ Float ⇒ نرخ کانتکست ⇒ بافر حلقه‌ای */
 function handleDubAudio(bytes, rate) {
-  if (!session.audioCtx || (!session.active && !session.recording)) return;
+  if (!session.audioCtx || (!session.active && !session.recording && !session.tail)) return;
 
   const samples = session.dubReader.push(bytes);
   if (!samples.length) return;
   session.hadAudio = true;
+  session.lastDubAudioAt = performance.now();
 
   const target = session.audioCtx.sampleRate;
   if (!session.dubResampler || session.dubRate !== rate) {
@@ -382,6 +397,43 @@ function applyVolumes(update = {}) {
     }
   }
   return true;
+}
+
+/** تکهٔ نیمه‌کارهٔ آخر (کمتر از ۱۰۰ms) را هم به مدل می‌فرستد */
+function flushSendBuffer() {
+  if (!session.sendCount) return;
+  const chunk = new Float32Array(session.sendCount);
+  let filled = 0;
+  for (const part of session.sendBuffer) {
+    chunk.set(part.subarray(0, Math.min(part.length, chunk.length - filled)), filled);
+    filled += part.length;
+    if (filled >= chunk.length) break;
+  }
+  session.sendBuffer = [];
+  session.sendCount = 0;
+  session.client?.sendAudio(floatToInt16(chunk).buffer);
+}
+
+/**
+ * بعد از بسته شدن ورودی، تا گفته شدن جملهٔ آخر مدل صبر می‌کند: حداقل
+ * `TAIL_MIN_MS`، تا وقتی `TAIL_QUIET_MS` صدای تازه نیاید و پخش‌کننده ساکت باشد،
+ * و هرگز بیش از `TAIL_MAX_MS`. اگر مدل هیچ‌وقت آماده نشده بود، صبر نمی‌کند.
+ */
+async function waitForDubTail() {
+  if (!session.client?.everReady) return;
+  session.tail = true;
+  const began = performance.now();
+  try {
+    while (true) {
+      const now = performance.now();
+      if (now - began >= TAIL_MAX_MS) break;
+      const quiet = !session.lastDubAudioAt || now - session.lastDubAudioAt >= TAIL_QUIET_MS;
+      if (now - began >= TAIL_MIN_MS && quiet && !session.dubActive) break;
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    }
+  } finally {
+    session.tail = false;
+  }
 }
 
 /** منتظر می‌ماند تا دنباله‌ی صدای دوبله کامل پخش (و ضبط) شود */
@@ -436,14 +488,20 @@ async function stopSession(request = {}) {
   const totalMs = elapsedMs();
   const errors = [];
 
-  session.client?.close();
-  session.client = null;
-
   // ورودی مدل بسته می‌شود، ولی مسیر ضبط زنده می‌ماند تا دنباله‌ی دوبله برسد
   try {
     session.nodes.apiTap?.port.postMessage({ type: "close" });
     session.nodes.apiTap?.disconnect();
   } catch {}
+
+  // ۱.۴.۰: پایان ورودی را به مدل بگو و جملهٔ آخرش را بگیر، بعد اتصال را ببند
+  try {
+    flushSendBuffer();
+    session.client?.endAudio();
+    await waitForDubTail();
+  } catch {}
+  session.client?.close();
+  session.client = null;
 
   if (session.recording) {
     // ۱) دنباله‌ی فیلتر بازنمونه‌بردار را هم به بافر می‌ریزیم (پیش از تخلیه)
@@ -549,7 +607,7 @@ async function stopSession(request = {}) {
     active: false, recording: false, settings: null, meta: null, startedAt: 0, stream: null,
     audioCtx: null, nodes: {}, recorder: null, apiResampler: null, dubResampler: null,
     dubRate: 0, dubReader: null, sendBuffer: [], sendCount: 0, dubTrack: null, sourceTrack: null,
-    hadAudio: false, dubActive: false, droppedFrames: 0, drainWaiters: []
+    hadAudio: false, dubActive: false, droppedFrames: 0, drainWaiters: [], tail: false, lastDubAudioAt: 0
   });
 
   return { files, errors, totalMs, transcript };

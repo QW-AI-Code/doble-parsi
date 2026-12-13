@@ -152,7 +152,8 @@
     host = document.createElement("div");
     host.dataset.dobleParsi = "mini";
     // موقعیت را خود میزبان می‌گیرد؛ داخل پخش‌کننده می‌نشیند تا در تمام‌صفحه هم دیده شود
-    Object.assign(host.style, { position: "absolute", inset: "0", pointerEvents: "none", zIndex: "2147483000" });
+    // بالاترین لایه: پنل همیشه روی زیرنویس دوبله است، نه زیر آن
+    Object.assign(host.style, { position: "absolute", inset: "0", pointerEvents: "none", zIndex: "2147483647" });
     const root = host.attachShadow({ mode: "open" });
     root.append(el("style", { text: CSS }));
 
@@ -320,6 +321,12 @@
   function openPanel(open) {
     if (!refs) return;
     refs.panel.hidden = !open;
+    // صحنهٔ زیرنویس این نشانه را می‌خواند و جای پنل را از خودش خالی می‌کند،
+    // تا زیرنویس زیرِ پنل برود و روی دکمه‌ها نیفتد
+    if (host) {
+      if (open) host.dataset.open = "1";
+      else delete host.dataset.open;
+    }
     button?.setAttribute("aria-expanded", String(open));
     clearInterval(pollTimer);
     if (open) {

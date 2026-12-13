@@ -75,6 +75,7 @@
     visibleText: "",
     karaoke: "none",
     contrast: "idle",
+    quickPanel: "none",
     error: ""
   };
 
@@ -567,9 +568,60 @@
   }
 
   let frame = 0;
+  /* ── پنل سریع یوتیوب: زیرنویس زیرِ آن می‌رود ─────────────────────── */
+
+  /**
+   * صحنه در سطح صفحه (`body` یا عنصر تمام‌صفحه) سوار است و پنل سریع داخل
+   * پخش‌کنندهٔ یوتیوب؛ پس z-index به‌تنهایی نمی‌تواند پنل را رویش بنشاند،
+   * چون پخش‌کننده لایهٔ جداگانهٔ خودش را دارد. به‌جایش تا وقتی پنل باز است،
+   * همان مستطیل (با کمی فاصله) از صحنه بریده می‌شود: زیرنویس زیرِ پنل می‌رود،
+   * پنل کامل دیده می‌شود و کلیک‌هایش هم به آن می‌رسد.
+   */
+  const PANEL_CHECK_MS = 120;
+  const PANEL_GAP_PX = 6;
+  let panelCheckedAt = 0;
+  let panelClip = "";
+
+  /** مستطیل پنل ⇒ clip-path با یک «سوراخ» به همان اندازه (قاعدهٔ evenodd) */
+  function panelCutout(box, gap = PANEL_GAP_PX) {
+    if (!box || !(box.width > 0) || !(box.height > 0)) return "";
+    const px = (value) => `${Math.round(value)}px`;
+    const left = px(box.left - gap);
+    const top = px(box.top - gap);
+    const right = px(box.right + gap);
+    const bottom = px(box.bottom + gap);
+    return `polygon(evenodd, 0px 0px, 100% 0px, 100% 100%, 0px 100%, 0px 0px, `
+      + `${left} ${top}, ${right} ${top}, ${right} ${bottom}, ${left} ${bottom}, ${left} ${top})`;
+  }
+
+  function openQuickPanel() {
+    const mini = document.querySelector('[data-doble-parsi="mini"]');
+    if (!mini || mini.dataset.open !== "1") return null;
+    const panel = mini.shadowRoot?.querySelector(".panel");
+    if (!panel || panel.hidden) return null;
+    return panel.getBoundingClientRect();
+  }
+
+  function avoidQuickPanel(now) {
+    if (now - panelCheckedAt < PANEL_CHECK_MS) return;
+    panelCheckedAt = now;
+    let next = "";
+    try {
+      next = panelCutout(openQuickPanel());
+    } catch {
+      next = "";
+    }
+    if (next === panelClip) return;
+    panelClip = next;
+    if (next) host.style.setProperty("clip-path", next);
+    else host.style.removeProperty("clip-path");
+    report.quickPanel = next ? "cut" : "none";
+  }
+
   function loop(now) {
     frame = requestAnimationFrame(loop);
     try {
+      avoidQuickPanel(now);
       if (!state.enabled || !video) {
         rail.dataset.idle = "1";
         return;
@@ -825,6 +877,7 @@
   globalThis.__dobleParsiStage = {
     revive,
     diagnose,
+    panelCutout,
     stop() {
       cancelAnimationFrame(frame);
       host.remove();

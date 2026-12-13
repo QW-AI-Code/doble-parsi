@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | --- | --- |
-| 1.3.0 | ✅ |
-| < 1.3.0 | ❌ |
+| 1.4.0 | ✅ |
+| < 1.4.0 | ❌ |
 
 Only the latest release receives security fixes.
 
@@ -39,8 +39,12 @@ disclosing publicly.
 
 - Manifest V3 with a strict CSP: `script-src 'self' 'wasm-unsafe-eval'`. No remote
   code, no `eval`, no `new Function`.
-- No `<all_urls>`, no `tabs` permission, no content scripts, no web-accessible
-  resources. Page access comes from `activeTab` only, after you click the icon.
+- No `<all_urls>`, no `tabs` permission, no web-accessible resources. Page access
+  comes from `activeTab` after you click the icon, plus one content script (the
+  quick-panel button) limited to `https://www.youtube.com/*`.
+- Model IDs (built-in, discovered through `models.list` or typed in by the user)
+  are validated against `a-z 0-9 . _ -` (120 characters at most) before they can
+  reach the WebSocket setup.
 - The one injected function reads title metadata and writes nothing.
 - Download paths are sanitised twice: illegal and control characters are removed
   and `..` segments are dropped, so a crafted video title cannot escape the

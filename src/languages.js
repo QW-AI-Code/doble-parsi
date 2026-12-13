@@ -43,9 +43,13 @@ export const LANGUAGES = [
   { code: "sw", english: "Swahili", fa: "سواحیلی", en: "Swahili" }
 ];
 
-/** مدل‌های پیشنهادی */
+/**
+ * مدل‌های داخلی دوبلهٔ زنده (۱.۴.۰: Gemini 4 Live اضافه شد).
+ * فهرست کامل و خودکار در `live-models.js` است.
+ */
 export const TRANSLATE_MODELS = [
-  "gemini-3.5-live-translate-preview"
+  "gemini-3.5-live-translate-preview",
+  "gemini-4-live"
 ];
 
 export function findLanguage(code) {
